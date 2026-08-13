@@ -1,0 +1,462 @@
+* {
+  box-sizing: border-box;
+}
+
+.app {
+  min-height: 100vh;
+  background: #f3f1ed;
+  color: #222;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* =========================
+   ENCABEZADO
+========================= */
+
+.header {
+  height: 100px;
+  background: #151515;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 30px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.logo-icon {
+  font-size: 48px;
+}
+
+.logo-text {
+  color: white;
+  font-size: 42px;
+  font-weight: 900;
+  letter-spacing: 2px;
+}
+
+.logo-text span {
+  color: #f4c430;
+}
+
+
+/* =========================
+   INICIO
+========================= */
+
+.inicio {
+  max-width: 1200px;
+  margin: auto;
+  padding: 35px 30px 50px;
+}
+
+.inicio h1 {
+  text-align: center;
+  font-size: 32px;
+  margin: 0 0 35px;
+  font-weight: 900;
+}
+
+
+/* =========================
+   MESAS
+========================= */
+
+.mesas {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 22px;
+}
+
+.mesa {
+  min-height: 190px;
+  border: 1px solid #d5d5d5;
+  border-radius: 18px;
+  background: #ffffff;
+  cursor: pointer;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+
+  transition: 0.2s;
+
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.08);
+}
+
+.mesa:hover {
+  transform: translateY(-5px);
+  box-shadow:
+    0 10px 20px rgba(0, 0, 0, 0.15);
+}
+
+.silla {
+  font-size: 45px;
+  margin-bottom: 8px;
+}
+
+.texto-mesa {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.numero-mesa {
+  font-size: 48px;
+  font-weight: 900;
+  margin-top: 5px;
+}
+
+
+/* =========================
+   PARA LLEVAR Y DELIVERY
+========================= */
+
+.tipos-pedido {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  margin-top: 30px;
+}
+
+.para-llevar,
+.delivery {
+  border: none;
+  border-radius: 16px;
+  min-height: 120px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+
+  color: white;
+  cursor: pointer;
+
+  transition: 0.2s;
+}
+
+.para-llevar:hover,
+.delivery:hover {
+  transform: translateY(-3px);
+}
+
+.para-llevar {
+  background: #24732a;
+}
+
+.delivery {
+  background: #e87510;
+}
+
+.tipo-icono {
+  font-size: 48px;
+}
+
+.tipo-texto {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 8px;
+}
+
+.tipo-texto strong {
+  font-size: 25px;
+}
+
+.tipo-texto span {
+  font-size: 16px;
+}
+
+
+/* =========================
+   PEDIDO
+========================= */
+
+.pedido {
+  max-width: 1300px;
+  margin: auto;
+  padding: 30px;
+}
+
+.pedido-superior {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  margin-bottom: 25px;
+}
+
+.pedido-superior h1 {
+  font-size: 42px;
+  margin: 0;
+  font-weight: 900;
+}
+
+.volver {
+  border: none;
+  background: white;
+
+  padding: 18px 28px;
+
+  border-radius: 14px;
+
+  font-size: 17px;
+  font-weight: bold;
+
+  cursor: pointer;
+
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.1);
+}
+
+
+/* =========================
+   COLUMNAS DEL PEDIDO
+========================= */
+
+.pedido-contenido {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 25px;
+}
+
+
+/* =========================
+   PRODUCTOS
+========================= */
+
+.productos-panel,
+.carrito {
+  background: white;
+
+  border-radius: 18px;
+
+  box-shadow:
+    0 3px 12px rgba(0, 0, 0, 0.1);
+
+  overflow: hidden;
+}
+
+.productos-panel {
+  padding: 25px;
+}
+
+.productos-panel h2,
+.carrito h2 {
+  text-align: center;
+  margin: 0 0 25px;
+
+  font-size: 26px;
+  font-weight: 900;
+}
+
+.categoria {
+  width: 100%;
+
+  border: 1px solid #dddddd;
+
+  background: #f8f8f8;
+
+  border-radius: 14px;
+
+  padding: 22px;
+
+  margin-bottom: 14px;
+
+  font-size: 20px;
+  font-weight: bold;
+
+  cursor: pointer;
+
+  display: flex;
+  align-items: center;
+  gap: 18px;
+
+  transition: 0.2s;
+}
+
+.categoria:hover {
+  background: #eeeeee;
+}
+
+.categoria.activa {
+  background: #ffd84a;
+  border-color: #e6b900;
+}
+
+
+/* =========================
+   CARRITO
+========================= */
+
+.carrito {
+  display: flex;
+  flex-direction: column;
+}
+
+.carrito h2 {
+  padding-top: 25px;
+  padding-bottom: 20px;
+
+  margin: 0;
+
+  border-bottom: 1px solid #ddd;
+}
+
+.carrito-vacio {
+  flex: 1;
+
+  min-height: 360px;
+
+  display: flex;
+  flex-direction: column;
+
+  justify-content: center;
+  align-items: center;
+
+  color: #777;
+}
+
+.carrito-icono {
+  font-size: 70px;
+  opacity: 0.6;
+}
+
+.carrito-vacio p {
+  text-align: center;
+
+  font-size: 20px;
+  line-height: 1.5;
+
+  font-weight: 500;
+}
+
+
+/* =========================
+   TOTAL
+========================= */
+
+.total {
+  border-top: 1px solid #ddd;
+
+  padding: 25px 30px;
+
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  font-size: 27px;
+  font-weight: 900;
+}
+
+.total strong {
+  font-size: 42px;
+}
+
+
+/* =========================
+   BOTONES
+========================= */
+
+.enviar,
+.cobrar {
+  border: none;
+
+  margin: 0 20px 16px;
+
+  min-height: 75px;
+
+  border-radius: 14px;
+
+  color: white;
+
+  font-size: 22px;
+  font-weight: 900;
+
+  cursor: pointer;
+
+  transition: 0.2s;
+}
+
+.enviar {
+  background: #222;
+}
+
+.enviar:hover {
+  background: #000;
+}
+
+.cobrar {
+  background: #267c2d;
+}
+
+.cobrar:hover {
+  background: #1d6423;
+}
+
+
+/* =========================
+   RESPONSIVE
+========================= */
+
+@media (max-width: 900px) {
+
+  .mesas {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .pedido-contenido {
+    grid-template-columns: 1fr;
+  }
+
+}
+
+@media (max-width: 600px) {
+
+  .header {
+    height: 80px;
+  }
+
+  .logo-icon {
+    font-size: 35px;
+  }
+
+  .logo-text {
+    font-size: 28px;
+  }
+
+  .inicio {
+    padding: 20px 15px;
+  }
+
+  .inicio h1 {
+    font-size: 24px;
+  }
+
+  .mesas {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  .mesa {
+    min-height: 150px;
+  }
+
+  .tipos-pedido {
+    grid-template-columns: 1fr;
+  }
+
+  .pedido {
+    padding: 15px;
+  }
+
+  .pedido-superior h1 {
+    font-size: 27px;
+  }
+
+}
