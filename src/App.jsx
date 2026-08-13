@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { supabase } from "./supabase";
 import "./App.css";
 
 const productosIniciales = [
@@ -74,6 +75,8 @@ function App() {
     return guardadas ? JSON.parse(guardadas) : mesasIniciales;
   });
 
+  const [cargandoMesas, setCargandoMesas] = useState(true);
+
   const [promociones, setPromociones] = useState(() => {
     const guardadas = localStorage.getItem("entreterico_promociones");
     return guardadas ? JSON.parse(guardadas) : [];
@@ -98,6 +101,13 @@ function App() {
   const [mesaEditando, setMesaEditando] = useState(null);
   const [nombreMesaEditando, setNombreMesaEditando] = useState("");
 
+  const [mostrarCobro, setMostrarCobro] = useState(false);
+  const [modoCobro, setModoCobro] = useState(null);
+  const [metodoPago, setMetodoPago] = useState(null);
+  const [productosSeleccionados, setProductosSeleccionados] = useState([]);
+  const [cantidadesSeparadas, setCantidadesSeparadas] = useState({});
+  const [metodoPagoSeparado, setMetodoPagoSeparado] = useState(null);
+
   const [mostrarPromociones, setMostrarPromociones] = useState(false);
   const [mostrarNuevaPromo, setMostrarNuevaPromo] = useState(false);
   const [promoEditando, setPromoEditando] = useState(null);
@@ -106,6 +116,528 @@ function App() {
   const [promoSeleccionada, setPromoSeleccionada] = useState(null);
   const [pasoPromo, setPasoPromo] = useState(0);
   const [itemsPromoPersonalizados, setItemsPromoPersonalizados] = useState([]);
+
+  // Categorías sincronizadas con Supabase
+  const [categorias, setCategorias] = useState([]);
+  const [categoriaActiva, setCategoriaActiva] = useState("Todos");
+  const [mostrarCategorias, setMostrarCategorias] = useState(false);
+  const [nombreNuevaCategoria, setNombreNuevaCategoria] = useState("");
+  const [categoriaEditando, setCategoriaEditando] = useState(null);
+  const [nombreCategoriaEditando, setNombreCategoriaEditando] = useState("");
+  const [categoriaAEliminar, setCategoriaAEliminar] = useState(null);
+  const [categoriaDestino, setCategoriaDestino] = useState("");
+
+  useEffect(() => {
+    const cargarDatosIniciales = async () => {
+      await Promise.all([
+        cargarProductos(),
+        cargarPromociones(),
+        cargarCategorias(),
+      ]);
+
+      await cargarMesas();
+      await cargarPedidos();
+    };
+
+    cargarDatosIniciales();
+  }, []);
+
+
+  async function cargarCategorias() {
+    try {
+      const { data, error } = await supabase
+        .from("categorias")
+        .select("*")
+        .order("nombre", { ascending: true });
+
+      if (error) {
+        console.error("Error cargando categorías:", error);
+        alert("No se pudieron cargar las categorías desde Supabase.");
+        return;
+      }
+
+      setCategorias(data || []);
+    } catch (error) {
+      console.error("Error inesperado cargando categorías:", error);
+    }
+  }
+
+  async function crearCategoria() {
+    const nombre = nombreNuevaCategoria.trim();
+
+    if (!nombre) {
+      alert("Ingresa un nombre para la categoría.");
+      return;
+    }
+
+    const existe = categorias.some(
+      (categoria) => categoria.nombre.toLowerCase() === nombre.toLowerCase()
+    );
+
+    if (existe) {
+      alert("Ya existe una categoría con ese nombre.");
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("categorias")
+      .insert({ nombre })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error creando categoría:", error);
+      alert(`No se pudo crear la categoría: ${error.message || "Error desconocido"}`);
+      return;
+    }
+
+    setCategorias((actuales) =>
+      [...actuales, data].sort((a, b) =>
+        a.nombre.localeCompare(b.nombre, "es")
+      )
+    );
+    setNombreNuevaCategoria("");
+  }
+
+  const iniciarEdicionCategoria = (categoria) => {
+    setCategoriaEditando(categoria);
+    setNombreCategoriaEditando(categoria.nombre);
+  };
+
+  async function guardarEdicionCategoria() {
+    if (!categoriaEditando) return;
+
+    const nombreNuevo = nombreCategoriaEditando.trim();
+    const nombreAnterior = categoriaEditando.nombre;
+
+    if (!nombreNuevo) {
+      alert("Ingresa un nombre para la categoría.");
+      return;
+    }
+
+    if (nombreNuevo === nombreAnterior) {
+      setCategoriaEditando(null);
+      setNombreCategoriaEditando("");
+      return;
+    }
+
+    const duplicada = categorias.some(
+      (categoria) =>
+        categoria.id !== categoriaEditando.id &&
+        categoria.nombre.toLowerCase() === nombreNuevo.toLowerCase()
+    );
+
+    if (duplicada) {
+      alert("Ya existe una categoría con ese nombre.");
+      return;
+    }
+
+    // Primero actualizamos los productos para que no queden con la categoría antigua.
+    const { error: errorProductos } = await supabase
+      .from("productos")
+      .update({ categoria: nombreNuevo })
+      .eq("categoria", nombreAnterior);
+
+    if (errorProductos) {
+      console.error("Error actualizando productos:", errorProductos);
+      alert("No se pudieron actualizar los productos de esta categoría.");
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("categorias")
+      .update({ nombre: nombreNuevo })
+      .eq("id", categoriaEditando.id)
+      .select()
+      .single();
+
+    if (error) {
+      // Intentamos revertir los productos si falló el cambio de categoría.
+      await supabase
+        .from("productos")
+        .update({ categoria: nombreAnterior })
+        .eq("categoria", nombreNuevo);
+
+      console.error("Error editando categoría:", error);
+      alert("No se pudo guardar el cambio de categoría.");
+      return;
+    }
+
+    setProductos((actuales) =>
+      actuales.map((producto) =>
+        producto.categoria === nombreAnterior
+          ? { ...producto, categoria: nombreNuevo }
+          : producto
+      )
+    );
+
+    setCategorias((actuales) =>
+      actuales
+        .map((categoria) =>
+          categoria.id === data.id ? data : categoria
+        )
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+    );
+
+    if (categoriaActiva === nombreAnterior) {
+      setCategoriaActiva(nombreNuevo);
+    }
+
+    setCategoriaEditando(null);
+    setNombreCategoriaEditando("");
+  }
+
+  const abrirEliminarCategoria = (categoria) => {
+    const tieneProductos = productos.some(
+      (producto) => producto.categoria === categoria.nombre
+    );
+
+    if (!tieneProductos) {
+      eliminarCategoria(categoria, null);
+      return;
+    }
+
+    const alternativas = categorias.filter(
+      (item) => item.id !== categoria.id
+    );
+
+    if (alternativas.length === 0) {
+      alert("No puedes eliminar la única categoría mientras tenga productos.");
+      return;
+    }
+
+    setCategoriaAEliminar(categoria);
+    setCategoriaDestino(alternativas[0].nombre);
+  };
+
+  async function eliminarCategoria(categoria = categoriaAEliminar, destino = categoriaDestino) {
+    if (!categoria) return;
+
+    const productosDeCategoria = productos.filter(
+      (producto) => producto.categoria === categoria.nombre
+    );
+
+    if (productosDeCategoria.length > 0) {
+      if (!destino || destino === categoria.nombre) {
+        alert("Selecciona una categoría de destino para los productos.");
+        return;
+      }
+
+      const { error: errorProductos } = await supabase
+        .from("productos")
+        .update({ categoria: destino })
+        .eq("categoria", categoria.nombre);
+
+      if (errorProductos) {
+        console.error("Error moviendo productos:", errorProductos);
+        alert("No se pudieron mover los productos a la nueva categoría.");
+        return;
+      }
+    }
+
+    const { error } = await supabase
+      .from("categorias")
+      .delete()
+      .eq("id", categoria.id);
+
+    if (error) {
+      console.error("Error eliminando categoría:", error);
+      alert("No se pudo eliminar la categoría.");
+      return;
+    }
+
+    if (productosDeCategoria.length > 0) {
+      setProductos((actuales) =>
+        actuales.map((producto) =>
+          producto.categoria === categoria.nombre
+            ? { ...producto, categoria: destino }
+            : producto
+        )
+      );
+    }
+
+    setCategorias((actuales) =>
+      actuales.filter((item) => item.id !== categoria.id)
+    );
+
+    if (categoriaActiva === categoria.nombre) {
+      setCategoriaActiva("Todos");
+    }
+
+    setCategoriaAEliminar(null);
+    setCategoriaDestino("");
+  }
+
+  async function cargarProductos() {
+    try {
+      const { data, error } = await supabase
+        .from("productos")
+        .select("*")
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.error("Error cargando productos:", error);
+        alert(
+          "No se pudieron cargar los productos desde Supabase. Se mantendrán los productos locales."
+        );
+        return;
+      }
+
+      const productosSupabase = (data || []).map(
+        (producto) => ({
+          id: producto.id,
+          nombre: producto.nombre,
+          precio: Number(producto.precio),
+          categoria: producto.categoria || "Otros",
+          ingredientes: Array.isArray(producto.ingredientes)
+            ? producto.ingredientes
+            : [],
+          extras: Array.isArray(producto.extras)
+            ? producto.extras
+            : [],
+        })
+      );
+
+      setProductos(productosSupabase);
+
+      localStorage.setItem(
+        "entreterico_productos",
+        JSON.stringify(productosSupabase)
+      );
+    } catch (error) {
+      console.error(
+        "Error inesperado cargando productos:",
+        error
+      );
+      alert(
+        "Ocurrió un error al conectar los productos con Supabase."
+      );
+    }
+  }
+
+  function convertirPromocionSupabase(promo) {
+    const datos =
+      promo.productos &&
+      !Array.isArray(promo.productos) &&
+      typeof promo.productos === "object"
+        ? promo.productos
+        : { items: Array.isArray(promo.productos) ? promo.productos : [] };
+
+    return {
+      id: promo.id,
+      nombre: promo.nombre,
+      precio: Number(promo.precio),
+      items: Array.isArray(datos.items) ? datos.items : [],
+      dias: Array.isArray(datos.dias)
+        ? datos.dias
+        : [...diasSemana],
+      horaInicio: datos.horaInicio || "",
+      horaFin: datos.horaFin || "",
+      activa: promo.activo !== false,
+    };
+  }
+
+  async function cargarPromociones() {
+    try {
+      const { data, error } = await supabase
+        .from("promociones")
+        .select("*")
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.error("Error cargando promociones:", error);
+        alert(
+          "No se pudieron cargar las promociones desde Supabase. Se mantendrán las promociones locales."
+        );
+        return;
+      }
+
+      const promocionesSupabase = (data || []).map(
+        convertirPromocionSupabase
+      );
+
+      setPromociones(promocionesSupabase);
+
+      localStorage.setItem(
+        "entreterico_promociones",
+        JSON.stringify(promocionesSupabase)
+      );
+    } catch (error) {
+      console.error(
+        "Error inesperado cargando promociones:",
+        error
+      );
+      alert(
+        "Ocurrió un error al conectar las promociones con Supabase."
+      );
+    }
+  }
+
+  async function cargarPedidos() {
+    try {
+      const { data, error } = await supabase
+        .from("pedidos")
+        .select("*")
+        .eq("estado", "activo");
+
+      if (error) {
+        console.error("Error cargando pedidos:", error);
+        alert("No se pudieron cargar los pedidos desde Supabase.");
+        return;
+      }
+
+      const pedidosPorMesa = new Map(
+        (data || []).map((pedido) => [
+          pedido.mesa_id,
+          Array.isArray(pedido.pedido) ? pedido.pedido : [],
+        ])
+      );
+
+      setMesas((actuales) =>
+        actuales.map((mesa) => ({
+          ...mesa,
+          pedido: pedidosPorMesa.get(mesa.id) || [],
+        }))
+      );
+    } catch (error) {
+      console.error("Error inesperado cargando pedidos:", error);
+      alert("Ocurrió un error al cargar los pedidos.");
+    }
+  }
+
+  async function guardarPedidoSupabase(mesaId, pedido) {
+    const pedidoSeguro = Array.isArray(pedido) ? pedido : [];
+
+    try {
+      if (pedidoSeguro.length === 0) {
+        const { error } = await supabase
+          .from("pedidos")
+          .delete()
+          .eq("mesa_id", mesaId);
+
+        if (error) throw error;
+        return true;
+      }
+
+      const { error } = await supabase
+        .from("pedidos")
+        .upsert(
+          {
+            mesa_id: mesaId,
+            pedido: pedidoSeguro,
+            total: totalPedido(pedidoSeguro),
+            estado: "activo",
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "mesa_id" }
+        );
+
+      if (error) throw error;
+
+      return true;
+    } catch (error) {
+      console.error("Error guardando pedido:", error);
+      alert(
+        `No se pudo guardar el pedido: ${
+          error.message || "Error desconocido"
+        }`
+      );
+      return false;
+    }
+  }
+
+  async function cargarMesas() {
+    try {
+      setCargandoMesas(true);
+
+      const { data, error } = await supabase
+        .from("mesas")
+        .select("*")
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.error("Error cargando mesas:", error);
+        alert(
+          "No se pudieron cargar las mesas desde Supabase. Se usarán las mesas locales."
+        );
+        return;
+      }
+
+      if (data && data.length > 0) {
+        const mesasSupabase = data.map((mesa) => ({
+          id: mesa.id,
+          nombre: mesa.nombre,
+          nombreOriginal:
+            mesa.nombre_original || mesa.nombre,
+          pedido: [],
+        }));
+
+        setMesas(mesasSupabase);
+
+        localStorage.setItem(
+          "entreterico_mesas",
+          JSON.stringify(mesasSupabase)
+        );
+      } else {
+        const mesasActuales =
+          JSON.parse(
+            localStorage.getItem("entreterico_mesas")
+          ) || mesasIniciales;
+
+        const mesasParaSubir = mesasActuales.map((mesa) => ({
+          nombre: mesa.nombre,
+          nombre_original:
+            mesa.nombreOriginal || mesa.nombre,
+        }));
+
+        const {
+          data: nuevasMesas,
+          error: errorInsert,
+        } = await supabase
+          .from("mesas")
+          .insert(mesasParaSubir)
+          .select();
+
+        if (errorInsert) {
+          console.error(
+            "Error creando mesas:",
+            errorInsert
+          );
+          alert(
+            "No se pudieron guardar las mesas en Supabase."
+          );
+          return;
+        }
+
+        const mesasConvertidas = nuevasMesas.map(
+          (mesa) => ({
+            id: mesa.id,
+            nombre: mesa.nombre,
+            nombreOriginal:
+              mesa.nombre_original || mesa.nombre,
+            pedido: [],
+          })
+        );
+
+        setMesas(mesasConvertidas);
+
+        localStorage.setItem(
+          "entreterico_mesas",
+          JSON.stringify(mesasConvertidas)
+        );
+      }
+    } catch (error) {
+      console.error(
+        "Error inesperado cargando mesas:",
+        error
+      );
+      alert(
+        "Ocurrió un error al conectar con Supabase."
+      );
+    } finally {
+      setCargandoMesas(false);
+    }
+  }
 
   useEffect(() => {
     localStorage.setItem(
@@ -127,6 +659,13 @@ function App() {
       JSON.stringify(promociones)
     );
   }, [promociones]);
+
+  const productosFiltrados =
+    categoriaActiva === "Todos"
+      ? productos
+      : productos.filter(
+          (producto) => producto.categoria === categoriaActiva
+        );
 
   const mesaActual = mesas.find(
     (mesa) => mesa.id === mesaActiva
@@ -150,7 +689,7 @@ function App() {
     setObservacion("");
   };
 
-  const agregarAlPedido = () => {
+  const agregarAlPedido = async () => {
     if (!productoSeleccionado || !mesaActiva) return;
 
     const item = {
@@ -169,13 +708,22 @@ function App() {
       cantidad: 1,
     };
 
+    const mesa = mesas.find((m) => m.id === mesaActiva);
+    if (!mesa) return;
+
+    const pedidoActualizado = [...mesa.pedido, item];
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActiva,
+      pedidoActualizado
+    );
+
+    if (!guardado) return;
+
     setMesas((actuales) =>
       actuales.map((mesa) =>
         mesa.id === mesaActiva
-          ? {
-              ...mesa,
-              pedido: [...mesa.pedido, item],
-            }
+          ? { ...mesa, pedido: pedidoActualizado }
           : mesa
       )
     );
@@ -183,54 +731,82 @@ function App() {
     setProductoSeleccionado(null);
   };
 
-  const cambiarCantidad = (itemId, cambio) => {
-    setMesas((actuales) =>
-      actuales.map((mesa) => {
-        if (mesa.id !== mesaActiva) return mesa;
+  const cambiarCantidad = async (itemId, cambio) => {
+    const mesa = mesas.find((m) => m.id === mesaActiva);
+    if (!mesa) return;
 
-        const pedidoActualizado = mesa.pedido
-          .map((item) =>
-            item.id === itemId
-              ? {
-                  ...item,
-                  cantidad: item.cantidad + cambio,
-                }
-              : item
-          )
-          .filter((item) => item.cantidad > 0);
+    const pedidoActualizado = mesa.pedido
+      .map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              cantidad: item.cantidad + cambio,
+            }
+          : item
+      )
+      .filter((item) => item.cantidad > 0);
 
-        return {
-          ...mesa,
-          pedido: pedidoActualizado,
-        };
-      })
+    const guardado = await guardarPedidoSupabase(
+      mesaActiva,
+      pedidoActualizado
     );
-  };
 
-  const eliminarItem = (itemId) => {
+    if (!guardado) return;
+
     setMesas((actuales) =>
       actuales.map((mesa) =>
         mesa.id === mesaActiva
-          ? {
-              ...mesa,
-              pedido: mesa.pedido.filter(
-                (item) => item.id !== itemId
-              ),
-            }
+          ? { ...mesa, pedido: pedidoActualizado }
           : mesa
       )
     );
   };
 
-  const guardarNombreMesa = () => {
-    if (!nombreMesa.trim()) return;
+  const eliminarItem = async (itemId) => {
+    const mesa = mesas.find((m) => m.id === mesaActiva);
+    if (!mesa) return;
+
+    const pedidoActualizado = mesa.pedido.filter(
+      (item) => item.id !== itemId
+    );
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActiva,
+      pedidoActualizado
+    );
+
+    if (!guardado) return;
+
+    setMesas((actuales) =>
+      actuales.map((mesa) =>
+        mesa.id === mesaActiva
+          ? { ...mesa, pedido: pedidoActualizado }
+          : mesa
+      )
+    );
+  };
+
+  const guardarNombreMesa = async () => {
+    const nuevoNombre = nombreMesa.trim();
+    if (!nuevoNombre || !mesaActiva) return;
+
+    const { error } = await supabase
+      .from("mesas")
+      .update({ nombre: nuevoNombre })
+      .eq("id", mesaActiva);
+
+    if (error) {
+      console.error("Error cambiando nombre de mesa:", error);
+      alert("No se pudo guardar el nuevo nombre.");
+      return;
+    }
 
     setMesas((actuales) =>
       actuales.map((mesa) =>
         mesa.id === mesaActiva
           ? {
               ...mesa,
-              nombre: nombreMesa.trim(),
+              nombre: nuevoNombre,
             }
           : mesa
       )
@@ -239,21 +815,41 @@ function App() {
     setMostrarRenombrar(false);
   };
 
-  const agregarMesa = () => {
+  const agregarMesa = async () => {
     const nombre = nombreNuevaMesa.trim();
-    const nuevoId = mesas.length > 0
-      ? Math.max(...mesas.map((mesa) => Number(mesa.id))) + 1
-      : 1;
+
+    const numeroSiguiente =
+      mesas.length > 0
+        ? mesas.length + 1
+        : 1;
+
+    const nombreFinal = nombre || `Mesa ${numeroSiguiente}`;
+
+    const { data, error } = await supabase
+      .from("mesas")
+      .insert({
+        nombre: nombreFinal,
+        nombre_original: nombreFinal,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error creando mesa:", error);
+      alert("No se pudo crear la mesa.");
+      return;
+    }
 
     setMesas((actuales) => [
       ...actuales,
       {
-        id: nuevoId,
-        nombreOriginal: nombre || `Mesa ${nuevoId}`,
-        nombre: nombre || `Mesa ${nuevoId}`,
+        id: data.id,
+        nombreOriginal: data.nombre_original || data.nombre,
+        nombre: data.nombre,
         pedido: [],
       },
     ]);
+
     setNombreNuevaMesa("");
   };
 
@@ -262,21 +858,39 @@ function App() {
     setNombreMesaEditando(mesa.nombreOriginal);
   };
 
-  const guardarEdicionMesa = () => {
+  const guardarEdicionMesa = async () => {
     const nuevoNombre = nombreMesaEditando.trim();
     if (!nuevoNombre) {
       alert("Ingresa un nombre para la mesa.");
       return;
     }
 
+    const mesa = mesas.find((item) => item.id === mesaEditando);
+    if (!mesa) return;
+
+    const nombreTemporal = mesa.nombre !== mesa.nombreOriginal;
+
+    const { error } = await supabase
+      .from("mesas")
+      .update({
+        nombre_original: nuevoNombre,
+        nombre: nombreTemporal ? mesa.nombre : nuevoNombre,
+      })
+      .eq("id", mesaEditando);
+
+    if (error) {
+      console.error("Error editando mesa:", error);
+      alert("No se pudo guardar el cambio.");
+      return;
+    }
+
     setMesas((actuales) =>
-      actuales.map((mesa) => {
-        if (mesa.id !== mesaEditando) return mesa;
-        const nombreTemporal = mesa.nombre !== mesa.nombreOriginal;
+      actuales.map((item) => {
+        if (item.id !== mesaEditando) return item;
         return {
-          ...mesa,
+          ...item,
           nombreOriginal: nuevoNombre,
-          nombre: nombreTemporal ? mesa.nombre : nuevoNombre,
+          nombre: nombreTemporal ? item.nombre : nuevoNombre,
         };
       })
     );
@@ -285,7 +899,7 @@ function App() {
     setNombreMesaEditando("");
   };
 
-  const eliminarMesa = (id) => {
+  const eliminarMesa = async (id) => {
     const mesa = mesas.find((mesa) => mesa.id === id);
     if (!mesa) return;
 
@@ -298,6 +912,17 @@ function App() {
       return;
     }
 
+    const { error } = await supabase
+      .from("mesas")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      console.error("Error eliminando mesa:", error);
+      alert("No se pudo eliminar la mesa.");
+      return;
+    }
+
     if (mesaActiva === id) setMesaActiva(null);
 
     setMesas((actuales) =>
@@ -305,7 +930,190 @@ function App() {
     );
   };
 
-  const cerrarMesa = () => {
+  const abrirCobro = () => {
+    if (!mesaActual || mesaActual.pedido.length === 0) return;
+    setModoCobro(null);
+    setMetodoPago(null);
+    setMostrarCobro(true);
+  };
+
+  const cambiarCantidadSeparada = (index, cambio) => {
+    if (!mesaActual) return;
+
+    const maximo = mesaActual.pedido[index]?.cantidad || 1;
+
+    setCantidadesSeparadas((prev) => {
+      const actual = prev[index] || 0;
+      const nueva = Math.max(0, Math.min(maximo, actual + cambio));
+      return { ...prev, [index]: nueva };
+    });
+  };
+
+  const totalSeleccionSeparada = () => {
+    if (!mesaActual) return 0;
+
+    return Object.entries(cantidadesSeparadas).reduce(
+      (total, [index, cantidad]) =>
+        total + (mesaActual.pedido[Number(index)]?.precio || 0) * cantidad,
+      0
+    );
+  };
+
+  const totalUnidadesSeleccionadas = () =>
+    Object.values(cantidadesSeparadas).reduce(
+      (total, cantidad) => total + cantidad,
+      0
+    );
+
+  const confirmarPagoSeparado = async () => {
+    if (
+      !mesaActual ||
+      totalUnidadesSeleccionadas() === 0 ||
+      !metodoPagoSeparado
+    ) {
+      return;
+    }
+
+    const productosPagados = [];
+    const quedanProductos = mesaActual.pedido
+      .map((item, index) => {
+        const cantidadPagada = cantidadesSeparadas[index] || 0;
+
+        if (cantidadPagada > 0) {
+          productosPagados.push({
+            ...item,
+            cantidad: cantidadPagada,
+          });
+        }
+
+        const cantidadRestante =
+          (item.cantidad || 1) - cantidadPagada;
+
+        return cantidadRestante > 0
+          ? { ...item, cantidad: cantidadRestante }
+          : null;
+      })
+      .filter(Boolean);
+
+    const total = productosPagados.reduce(
+      (suma, item) => suma + item.precio * (item.cantidad || 1),
+      0
+    );
+
+    const venta = {
+      id: Date.now(),
+      fecha: new Date().toISOString(),
+      mesa: mesaActual.nombre,
+      total,
+      metodoPago: metodoPagoSeparado,
+      pedido: productosPagados,
+      tipo: "cuenta_separada",
+    };
+
+    const historialAnterior = JSON.parse(
+      localStorage.getItem("entreterico_historial_ventas") || "[]"
+    );
+
+    localStorage.setItem(
+      "entreterico_historial_ventas",
+      JSON.stringify([...historialAnterior, venta])
+    );
+
+    setMesas((prev) =>
+      prev.map((mesa) =>
+        mesa.id === mesaActual.id
+          ? {
+              ...mesa,
+              pedido: quedanProductos,
+              nombre:
+                quedanProductos.length === 0
+                  ? mesa.nombreOriginal || mesa.nombre
+                  : mesa.nombre,
+            }
+          : mesa
+      )
+    );
+
+    const mesaQuedaVacia = quedanProductos.length === 0;
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActual.id,
+      quedanProductos
+    );
+
+    if (!guardado) return;
+
+    setProductosSeleccionados([]);
+    setCantidadesSeparadas({});
+    setMetodoPagoSeparado(null);
+    setModoCobro(null);
+
+    if (mesaQuedaVacia) {
+      setMostrarCobro(false);
+      setMesaActiva(null);
+      alert("✅ Última cuenta pagada. La mesa quedó disponible.");
+    } else {
+      alert(
+        `✅ Cuenta cobrada: $${total.toLocaleString("es-CL")}\n\nQuedan productos pendientes en la mesa.`
+      );
+    }
+  };
+
+  const seleccionarMetodoPago = (metodo) => {
+    setMetodoPago(metodo);
+  };
+
+  const confirmarPagoTotal = async () => {
+    if (!metodoPago) return;
+
+    const venta = {
+      id: Date.now(),
+      fecha: new Date().toISOString(),
+      mesa: mesaActual.nombre,
+      total: totalPedido(mesaActual.pedido),
+      metodoPago,
+      pedido: mesaActual.pedido,
+    };
+
+    const historialAnterior = JSON.parse(
+      localStorage.getItem("entreterico_historial_ventas") || "[]"
+    );
+
+    localStorage.setItem(
+      "entreterico_historial_ventas",
+      JSON.stringify([...historialAnterior, venta])
+    );
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActual.id,
+      []
+    );
+
+    if (!guardado) return;
+
+    setMesas((prev) =>
+      prev.map((mesa) =>
+        mesa.id === mesaActual.id
+          ? {
+              ...mesa,
+              pedido: [],
+              nombre: mesa.nombreOriginal || mesa.nombre,
+            }
+          : mesa
+      )
+    );
+
+    setMostrarCobro(false);
+    setModoCobro(null);
+    setMetodoPago(null);
+    setMesaActiva(null);
+
+    alert(
+      `✅ Pago registrado correctamente\n\nMétodo: ${metodoPago}`
+    );
+  };
+
+  const cerrarMesa = async () => {
     if (!mesaActiva) return;
 
     const confirmar = window.confirm(
@@ -313,6 +1121,13 @@ function App() {
     );
 
     if (!confirmar) return;
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActiva,
+      []
+    );
+
+    if (!guardado) return;
 
     setMesas((actuales) =>
       actuales.map((mesa) =>
@@ -329,21 +1144,20 @@ function App() {
     setMesaActiva(null);
   };
 
-  const crearProducto = () => {
+  const crearProducto = async () => {
     if (
       !nuevoProducto.nombre.trim() ||
-      !nuevoProducto.precio
+      !nuevoProducto.precio ||
+      !nuevoProducto.categoria
     ) {
-      alert("Ingresa al menos nombre y precio.");
+      alert("Ingresa nombre, precio y categoría.");
       return;
     }
 
-    const producto = {
-      id: Date.now(),
+    const productoParaGuardar = {
       nombre: nuevoProducto.nombre.trim(),
       precio: Number(nuevoProducto.precio),
-      categoria:
-        nuevoProducto.categoria.trim() || "Otros",
+      categoria: nuevoProducto.categoria,
       ingredientes: nuevoProducto.ingredientes
         .split(",")
         .map((x) => x.trim())
@@ -352,6 +1166,31 @@ function App() {
         .split(",")
         .map((x) => x.trim())
         .filter(Boolean),
+    };
+
+    const { data, error } = await supabase
+      .from("productos")
+      .insert(productoParaGuardar)
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error creando producto:", error);
+      alert("No se pudo guardar el producto.");
+      return;
+    }
+
+    const producto = {
+      id: data.id,
+      nombre: data.nombre,
+      precio: Number(data.precio),
+      categoria: data.categoria || "Otros",
+      ingredientes: Array.isArray(data.ingredientes)
+        ? data.ingredientes
+        : [],
+      extras: Array.isArray(data.extras)
+        ? data.extras
+        : [],
     };
 
     setProductos((actuales) => [
@@ -388,12 +1227,13 @@ function App() {
     });
   };
 
-  const guardarEdicionProducto = () => {
+  const guardarEdicionProducto = async () => {
     if (
       !productoEditando.nombre.trim() ||
-      !productoEditando.precio
+      !productoEditando.precio ||
+      !productoEditando.categoria
     ) {
-      alert("Ingresa al menos nombre y precio.");
+      alert("Ingresa nombre, precio y categoría.");
       return;
     }
 
@@ -401,8 +1241,7 @@ function App() {
       id: productoEditando.id,
       nombre: productoEditando.nombre.trim(),
       precio: Number(productoEditando.precio),
-      categoria:
-        productoEditando.categoria.trim() || "Otros",
+      categoria: productoEditando.categoria,
       ingredientes:
         productoEditando.ingredientesTexto
           .split(",")
@@ -415,6 +1254,23 @@ function App() {
           .filter(Boolean),
     };
 
+    const { error } = await supabase
+      .from("productos")
+      .update({
+        nombre: actualizado.nombre,
+        precio: actualizado.precio,
+        categoria: actualizado.categoria,
+        ingredientes: actualizado.ingredientes,
+        extras: actualizado.extras,
+      })
+      .eq("id", actualizado.id);
+
+    if (error) {
+      console.error("Error editando producto:", error);
+      alert("No se pudo guardar el cambio.");
+      return;
+    }
+
     setProductos((actuales) =>
       actuales.map((producto) =>
         producto.id === actualizado.id
@@ -426,7 +1282,7 @@ function App() {
     setProductoEditando(null);
   };
 
-  const eliminarProducto = (id) => {
+  const eliminarProducto = async (id) => {
     const producto = productos.find(
       (producto) => producto.id === id
     );
@@ -436,6 +1292,17 @@ function App() {
         `¿Seguro que quieres eliminar "${producto?.nombre}"?`
       )
     ) {
+      return;
+    }
+
+    const { error } = await supabase
+      .from("productos")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      console.error("Error eliminando producto:", error);
+      alert("No se pudo eliminar el producto.");
       return;
     }
 
@@ -591,16 +1458,40 @@ function App() {
     return true;
   };
 
-  const crearPromocion = () => {
+  const crearPromocion = async () => {
     if (!validarPromo(nuevaPromo)) return;
+
+    const promocionParaGuardar = {
+      nombre: nuevaPromo.nombre.trim(),
+      precio: Number(nuevaPromo.precio),
+      productos: {
+        items: nuevaPromo.items,
+        dias: nuevaPromo.dias,
+        horaInicio: nuevaPromo.horaInicio || "",
+        horaFin: nuevaPromo.horaFin || "",
+      },
+      activo: nuevaPromo.activa !== false,
+    };
+
+    const { data, error } = await supabase
+      .from("promociones")
+      .insert(promocionParaGuardar)
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error creando promoción:", error);
+      alert(
+        `No se pudo guardar la promoción: ${error.message || "Error desconocido"}`
+      );
+      return;
+    }
+
+    const promocion = convertirPromocionSupabase(data);
 
     setPromociones((actuales) => [
       ...actuales,
-      {
-        ...nuevaPromo,
-        id: Date.now(),
-        precio: Number(nuevaPromo.precio),
-      },
+      promocion,
     ]);
 
     setNuevaPromo(crearPromoVacia());
@@ -617,7 +1508,7 @@ function App() {
     });
   };
 
-  const guardarEdicionPromo = () => {
+  const guardarEdicionPromo = async () => {
     if (!validarPromo(promoEditando)) return;
 
     const actualizada = {
@@ -626,10 +1517,36 @@ function App() {
       precio: Number(promoEditando.precio),
     };
 
+    const { data, error } = await supabase
+      .from("promociones")
+      .update({
+        nombre: actualizada.nombre,
+        precio: actualizada.precio,
+        productos: {
+          items: actualizada.items,
+          dias: actualizada.dias,
+          horaInicio: actualizada.horaInicio || "",
+          horaFin: actualizada.horaFin || "",
+        },
+        activo: actualizada.activa !== false,
+      })
+      .eq("id", actualizada.id)
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error editando promoción:", error);
+      alert("No se pudo guardar el cambio.");
+      return;
+    }
+
+    const promocionActualizada =
+      convertirPromocionSupabase(data);
+
     setPromociones((actuales) =>
       actuales.map((promo) =>
-        promo.id === actualizada.id
-          ? actualizada
+        promo.id === promocionActualizada.id
+          ? promocionActualizada
           : promo
       )
     );
@@ -637,7 +1554,7 @@ function App() {
     setPromoEditando(null);
   };
 
-  const eliminarPromo = (id) => {
+  const eliminarPromo = async (id) => {
     const promo = promociones.find(
       (p) => p.id === id
     );
@@ -647,6 +1564,17 @@ function App() {
         `¿Eliminar la promoción "${promo?.nombre}"?`
       )
     ) {
+      return;
+    }
+
+    const { error } = await supabase
+      .from("promociones")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      console.error("Error eliminando promoción:", error);
+      alert("No se pudo eliminar la promoción.");
       return;
     }
 
@@ -777,7 +1705,7 @@ function App() {
     setObservacion("");
   };
 
-  const guardarPasoPromo = () => {
+  const guardarPasoPromo = async () => {
     if (
       !pasoActualPromo ||
       !productoSeleccionado
@@ -844,15 +1772,27 @@ function App() {
       productos: nuevosItems,
     };
 
+    const mesa = mesas.find((m) => m.id === mesaActiva);
+    if (!mesa) return;
+
+    const pedidoActualizado = [
+      ...mesa.pedido,
+      promoPedido,
+    ];
+
+    const guardado = await guardarPedidoSupabase(
+      mesaActiva,
+      pedidoActualizado
+    );
+
+    if (!guardado) return;
+
     setMesas((actuales) =>
       actuales.map((mesa) =>
         mesa.id === mesaActiva
           ? {
               ...mesa,
-              pedido: [
-                ...mesa.pedido,
-                promoPedido,
-              ],
+              pedido: pedidoActualizado,
             }
           : mesa
       )
@@ -1043,8 +1983,8 @@ function App() {
                     <input
                       type="checkbox"
                       checked={(item.opciones || [])
-                        .map(Number)
-                        .includes(producto.id)}
+                        .map(String)
+                        .includes(String(producto.id))}
                       onChange={() =>
                         toggleOpcionPromo(
                           item.id,
@@ -1204,6 +2144,13 @@ function App() {
 
         <button
           className="btn-secundario"
+          onClick={() => setMostrarCategorias(true)}
+        >
+          📂 Categorías
+        </button>
+
+        <button
+          className="btn-secundario"
           onClick={() =>
             setMostrarProductos(true)
           }
@@ -1296,8 +2243,42 @@ function App() {
               Productos
             </h3>
 
+            <div
+              style={{
+                display: "flex",
+                gap: "8px",
+                flexWrap: "wrap",
+                marginBottom: "16px",
+              }}
+            >
+              <button
+                className={
+                  categoriaActiva === "Todos"
+                    ? "btn-agregar"
+                    : "btn-secundario"
+                }
+                onClick={() => setCategoriaActiva("Todos")}
+              >
+                Todos
+              </button>
+
+              {categorias.map((categoria) => (
+                <button
+                  key={categoria.id}
+                  className={
+                    categoriaActiva === categoria.nombre
+                      ? "btn-agregar"
+                      : "btn-secundario"
+                  }
+                  onClick={() => setCategoriaActiva(categoria.nombre)}
+                >
+                  {categoria.nombre}
+                </button>
+              ))}
+            </div>
+
             <div className="productos-grid">
-              {productos.map((producto) => (
+              {productosFiltrados.map((producto) => (
                 <button
                   key={producto.id}
                   className="producto"
@@ -1550,7 +2531,7 @@ function App() {
               disabled={
                 mesaActual.pedido.length === 0
               }
-              onClick={cerrarMesa}
+              onClick={abrirCobro}
             >
               💰 CERRAR MESA
             </button>
@@ -1944,8 +2925,7 @@ function App() {
               }
             />
 
-            <input
-              placeholder="Categoría"
+            <select
               value={nuevoProducto.categoria}
               onChange={(e) =>
                 setNuevoProducto({
@@ -1953,7 +2933,14 @@ function App() {
                   categoria: e.target.value,
                 })
               }
-            />
+            >
+              <option value="">Selecciona una categoría</option>
+              {categorias.map((categoria) => (
+                <option key={categoria.id} value={categoria.nombre}>
+                  {categoria.nombre}
+                </option>
+              ))}
+            </select>
 
             <textarea
               placeholder="Ingredientes separados por coma"
@@ -1984,6 +2971,192 @@ function App() {
               onClick={crearProducto}
             >
               CREAR PRODUCTO
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mostrarCategorias && (
+        <div className="modal-fondo">
+          <div className="modal modal-grande">
+            <button
+              className="cerrar-modal"
+              onClick={() => {
+                setMostrarCategorias(false);
+                setCategoriaEditando(null);
+              }}
+            >
+              ✕
+            </button>
+
+            <h2>📂 Administrar categorías</h2>
+
+            <div
+              style={{
+                display: "flex",
+                gap: "10px",
+                flexWrap: "wrap",
+                marginBottom: "20px",
+              }}
+            >
+              <input
+                style={{ flex: 1, minWidth: "180px" }}
+                placeholder="Nueva categoría"
+                value={nombreNuevaCategoria}
+                onChange={(e) => setNombreNuevaCategoria(e.target.value)}
+                onKeyDown={(e) =>
+                  e.key === "Enter" && crearCategoria()
+                }
+              />
+
+              <button className="btn-agregar" onClick={crearCategoria}>
+                ➕ CREAR CATEGORÍA
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gap: "10px" }}>
+              {categorias.length === 0 && (
+                <div className="pedido-vacio">
+                  Aún no hay categorías.
+                </div>
+              )}
+
+              {categorias.map((categoria) => {
+                const cantidadProductos = productos.filter(
+                  (producto) => producto.categoria === categoria.nombre
+                ).length;
+
+                const editando =
+                  categoriaEditando?.id === categoria.id;
+
+                return (
+                  <div
+                    key={categoria.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "12px",
+                      border: "1px solid #ddd",
+                      borderRadius: "10px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    {editando ? (
+                      <>
+                        <input
+                          style={{ flex: 1, minWidth: "180px" }}
+                          value={nombreCategoriaEditando}
+                          onChange={(e) =>
+                            setNombreCategoriaEditando(e.target.value)
+                          }
+                          onKeyDown={(e) =>
+                            e.key === "Enter" &&
+                            guardarEdicionCategoria()
+                          }
+                          autoFocus
+                        />
+
+                        <button
+                          className="btn-agregar"
+                          onClick={guardarEdicionCategoria}
+                        >
+                          💾 Guardar
+                        </button>
+
+                        <button
+                          className="btn-secundario"
+                          onClick={() => {
+                            setCategoriaEditando(null);
+                            setNombreCategoriaEditando("");
+                          }}
+                        >
+                          Cancelar
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ flex: 1, minWidth: "180px" }}>
+                          <strong>📂 {categoria.nombre}</strong>
+                          <div style={{ fontSize: "13px", marginTop: "4px" }}>
+                            {cantidadProductos} producto
+                            {cantidadProductos === 1 ? "" : "s"}
+                          </div>
+                        </div>
+
+                        <button
+                          className="btn-secundario"
+                          onClick={() =>
+                            iniciarEdicionCategoria(categoria)
+                          }
+                        >
+                          ✏️ Editar
+                        </button>
+
+                        <button
+                          className="btn-borrar"
+                          onClick={() =>
+                            abrirEliminarCategoria(categoria)
+                          }
+                        >
+                          🗑️ Eliminar
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {categoriaAEliminar && (
+        <div className="modal-fondo">
+          <div className="modal modal-pequeno">
+            <button
+              className="cerrar-modal"
+              onClick={() => {
+                setCategoriaAEliminar(null);
+                setCategoriaDestino("");
+              }}
+            >
+              ✕
+            </button>
+
+            <h2>Eliminar categoría</h2>
+
+            <p>
+              La categoría <strong>{categoriaAEliminar.nombre}</strong> tiene
+              productos. Elige a qué categoría se moverán antes de eliminarla.
+            </p>
+
+            <select
+              value={categoriaDestino}
+              onChange={(e) => setCategoriaDestino(e.target.value)}
+            >
+              <option value="">Selecciona una categoría</option>
+              {categorias
+                .filter(
+                  (categoria) =>
+                    categoria.id !== categoriaAEliminar.id
+                )
+                .map((categoria) => (
+                  <option
+                    key={categoria.id}
+                    value={categoria.nombre}
+                  >
+                    {categoria.nombre}
+                  </option>
+                ))}
+            </select>
+
+            <button
+              className="btn-borrar"
+              style={{ width: "100%", marginTop: "14px" }}
+              onClick={() => eliminarCategoria()}
+            >
+              🗑️ MOVER PRODUCTOS Y ELIMINAR
             </button>
           </div>
         </div>
@@ -2140,18 +3313,22 @@ function App() {
               }
             />
 
-            <input
-              placeholder="Categoría"
-              value={
-                productoEditando.categoria
-              }
+            <select
+              value={productoEditando.categoria}
               onChange={(e) =>
                 setProductoEditando({
                   ...productoEditando,
                   categoria: e.target.value,
                 })
               }
-            />
+            >
+              <option value="">Selecciona una categoría</option>
+              {categorias.map((categoria) => (
+                <option key={categoria.id} value={categoria.nombre}>
+                  {categoria.nombre}
+                </option>
+              ))}
+            </select>
 
             <textarea
               placeholder="Ingredientes separados por coma"
@@ -2316,6 +3493,295 @@ function App() {
           "Editar promoción",
           true
         )}
+      {mostrarCobro && mesaActual && (
+        <div className="modal-fondo">
+          <div className="modal">
+            <button
+              className="cerrar-modal"
+              onClick={() => {
+                setMostrarCobro(false);
+                setModoCobro(null);
+                setMetodoPago(null);
+                setProductosSeleccionados([]);
+                setCantidadesSeparadas({});
+                setMetodoPagoSeparado(null);
+              }}
+            >
+              ✕
+            </button>
+
+            <h2>💰 Cobrar {mesaActual.nombre}</h2>
+
+            <div style={{ textAlign: "center", marginBottom: "24px" }}>
+              <span>Total a cobrar</span>
+              <h1 style={{ margin: "8px 0" }}>
+                ${totalPedido(mesaActual.pedido).toLocaleString("es-CL")}
+              </h1>
+            </div>
+
+            {!modoCobro && (
+              <div style={{ display: "grid", gap: "14px" }}>
+                <button
+                  className="btn-agregar"
+                  onClick={() => setModoCobro("total")}
+                  style={{ padding: "18px" }}
+                >
+                  💳 COBRAR TODO
+                </button>
+
+                <button
+                  className="btn-secundario"
+                  onClick={() => {
+                    setModoCobro("separar");
+                    setProductosSeleccionados([]);
+                    setCantidadesSeparadas({});
+                    setMetodoPagoSeparado(null);
+                  }}
+                  style={{ padding: "18px" }}
+                >
+                  ✂️ SEPARAR CUENTA
+                </button>
+              </div>
+            )}
+
+            {modoCobro === "total" && (
+              <div>
+                <h3 style={{ textAlign: "center" }}>💳 Cobrar todo</h3>
+
+                <div style={{ display: "grid", gap: "10px", marginTop: "16px" }}>
+                  {[
+                    ["efectivo", "💵 EFECTIVO"],
+                    ["tarjeta", "💳 TARJETA"],
+                    ["transferencia", "📱 TRANSFERENCIA"],
+                    ["mixto", "🔀 PAGO MIXTO"],
+                  ].map(([valor, etiqueta]) => (
+                    <button
+                      key={valor}
+                      className={
+                        metodoPago === valor
+                          ? "btn-agregar"
+                          : "btn-secundario"
+                      }
+                      onClick={() => seleccionarMetodoPago(valor)}
+                      style={{ padding: "14px" }}
+                    >
+                      {etiqueta}
+                    </button>
+                  ))}
+                </div>
+
+                {metodoPago && (
+                  <div
+                    style={{
+                      marginTop: "20px",
+                      padding: "14px",
+                      borderRadius: "10px",
+                      textAlign: "center",
+                    }}
+                  >
+                    <strong>
+                      Método seleccionado:{" "}
+                      {metodoPago === "efectivo" && "💵 Efectivo"}
+                      {metodoPago === "tarjeta" && "💳 Tarjeta"}
+                      {metodoPago === "transferencia" && "📱 Transferencia"}
+                      {metodoPago === "mixto" && "🔀 Pago mixto"}
+                    </strong>
+
+                    <button
+                      className="btn-agregar"
+                      onClick={confirmarPagoTotal}
+                      style={{
+                        width: "100%",
+                        marginTop: "14px",
+                        padding: "16px",
+                      }}
+                    >
+                      ✅ CONFIRMAR PAGO $
+                      {totalPedido(mesaActual.pedido).toLocaleString("es-CL")}
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  className="btn-secundario"
+                  onClick={() => {
+                    setModoCobro(null);
+                    setMetodoPago(null);
+                  }}
+                  style={{ width: "100%", marginTop: "14px" }}
+                >
+                  ← Volver
+                </button>
+              </div>
+            )}
+
+            {modoCobro === "separar" && (
+              <div>
+                <h3 style={{ textAlign: "center" }}>✂️ Separar cuenta</h3>
+                <p style={{ textAlign: "center" }}>
+                  Selecciona los productos que paga esta cuenta.
+                </p>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gap: "8px",
+                    marginTop: "14px",
+                    maxHeight: "300px",
+                    overflowY: "auto",
+                  }}
+                >
+                  {mesaActual.pedido.map((item, index) => {
+                    const seleccionada = cantidadesSeparadas[index] || 0;
+                    const maximo = item.cantidad || 1;
+
+                    return (
+                      <div
+                        key={`${item.id || item.nombre}-${index}`}
+                        style={{
+                          padding: "12px",
+                          border: "1px solid #ddd",
+                          borderRadius: "10px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: "10px",
+                            alignItems: "center",
+                          }}
+                        >
+                          <div>
+                            <strong>{item.nombre}</strong>
+                            <div style={{ fontSize: "14px", opacity: 0.8 }}>
+                              Disponibles: {maximo} × $
+                              {item.precio.toLocaleString("es-CL")}
+                            </div>
+                          </div>
+
+                          <div style={{ textAlign: "right" }}>
+                            <strong>
+                              $
+                              {(item.precio * maximo).toLocaleString("es-CL")}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "center",
+                            alignItems: "center",
+                            gap: "14px",
+                            marginTop: "10px",
+                          }}
+                        >
+                          <button
+                            className="btn-secundario"
+                            onClick={() =>
+                              cambiarCantidadSeparada(index, -1)
+                            }
+                          >
+                            −
+                          </button>
+
+                          <strong style={{ minWidth: "70px", textAlign: "center" }}>
+                            Paga: {seleccionada}
+                          </strong>
+
+                          <button
+                            className="btn-agregar"
+                            onClick={() =>
+                              cambiarCantidadSeparada(index, 1)
+                            }
+                            disabled={seleccionada >= maximo}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {totalUnidadesSeleccionadas() > 0 && (
+                  <>
+                    <h3
+                      style={{
+                        textAlign: "center",
+                        marginTop: "18px",
+                      }}
+                    >
+                      Total cuenta: $
+                      {totalSeleccionSeparada().toLocaleString("es-CL")}
+                    </h3>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
+                      }}
+                    >
+                      {[
+                        ["efectivo", "💵 Efectivo"],
+                        ["tarjeta", "💳 Tarjeta"],
+                        ["transferencia", "📱 Transferencia"],
+                        ["mixto", "🔀 Mixto"],
+                      ].map(([valor, etiqueta]) => (
+                        <button
+                          key={valor}
+                          className={
+                            metodoPagoSeparado === valor
+                              ? "btn-agregar"
+                              : "btn-secundario"
+                          }
+                          onClick={() =>
+                            setMetodoPagoSeparado(valor)
+                          }
+                          style={{ padding: "12px" }}
+                        >
+                          {etiqueta}
+                        </button>
+                      ))}
+                    </div>
+
+                    {metodoPagoSeparado && (
+                      <button
+                        className="btn-agregar"
+                        onClick={confirmarPagoSeparado}
+                        style={{
+                          width: "100%",
+                          marginTop: "14px",
+                          padding: "16px",
+                        }}
+                      >
+                        ✅ COBRAR ESTA CUENTA $
+                        {totalSeleccionSeparada().toLocaleString("es-CL")}
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <button
+                  className="btn-secundario"
+                  onClick={() => {
+                    setModoCobro(null);
+                    setProductosSeleccionados([]);
+                    setCantidadesSeparadas({});
+                    setMetodoPagoSeparado(null);
+                  }}
+                  style={{ width: "100%", marginTop: "14px" }}
+                >
+                  ← Volver
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {mostrarAdministrarMesas && (
         <div className="modal-fondo">
           <div className="modal modal-grande">
