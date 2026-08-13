@@ -142,6 +142,46 @@ function App() {
     cargarDatosIniciales();
   }, []);
 
+  // Sincronización en tiempo real entre Windows, Android y Supabase
+  useEffect(() => {
+    const canal = supabase
+      .channel("entreterico-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "productos" },
+        () => cargarProductos()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "categorias" },
+        () => cargarCategorias()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "promociones" },
+        () => cargarPromociones()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "mesas" },
+        async () => {
+          await cargarMesas();
+          await cargarPedidos();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "pedidos" },
+        () => cargarPedidos()
+      )
+      .subscribe((estado) => {
+        console.log("Realtime Entreterico:", estado);
+      });
+
+    return () => {
+      supabase.removeChannel(canal);
+    };
+  }, []);
 
   async function cargarCategorias() {
     try {
@@ -2128,6 +2168,143 @@ function App() {
 
   return (
     <div className="app">
+      <style>{`
+        .pedido-layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
+          gap: 20px;
+          align-items: start;
+        }
+
+        .zona-productos {
+          min-width: 0;
+        }
+
+        .barra-mesa {
+          position: sticky;
+          top: 0;
+          z-index: 5;
+          padding: 12px 0 14px;
+          background: inherit;
+        }
+
+        .pos-categorias {
+          display: flex;
+          gap: 10px;
+          overflow-x: auto;
+          padding: 4px 2px 12px;
+          margin-bottom: 8px;
+          scrollbar-width: thin;
+        }
+
+        .pos-categoria {
+          flex: 0 0 auto;
+          min-height: 52px;
+          padding: 0 22px !important;
+          border-radius: 14px !important;
+          font-size: 15px;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+
+        .productos-grid.pos-productos {
+          grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+          gap: 14px;
+        }
+
+        .producto.pos-producto {
+          min-height: 130px;
+          border-radius: 16px;
+          padding: 18px 14px;
+          text-align: left;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 16px;
+        }
+
+        .producto.pos-producto strong {
+          font-size: 17px;
+          line-height: 1.2;
+        }
+
+        .producto.pos-producto span {
+          opacity: .72;
+          font-size: 13px;
+        }
+
+        .producto.pos-producto b {
+          font-size: 19px;
+          margin-top: auto;
+        }
+
+        .carrito.pos-carrito {
+          position: sticky;
+          top: 16px;
+          max-height: calc(100vh - 32px);
+          overflow-y: auto;
+          border-radius: 18px;
+          box-shadow: 0 8px 28px rgba(0,0,0,.12);
+        }
+
+        .pos-resumen {
+          position: sticky;
+          bottom: 0;
+          padding-top: 12px;
+          background: inherit;
+        }
+
+        .pos-resumen .total {
+          font-size: 24px;
+          padding: 16px;
+          border-radius: 14px;
+        }
+
+        @media (max-width: 900px) {
+          .pedido-layout {
+            grid-template-columns: 1fr;
+          }
+
+          .carrito.pos-carrito {
+            position: static;
+            max-height: none;
+          }
+
+          .barra-mesa {
+            position: static;
+          }
+        }
+
+        @media (max-width: 600px) {
+          .pedido-layout {
+            gap: 14px;
+          }
+
+          .productos-grid.pos-productos {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+          }
+
+          .producto.pos-producto {
+            min-height: 112px;
+            padding: 14px 12px;
+          }
+
+          .producto.pos-producto strong {
+            font-size: 15px;
+          }
+
+          .producto.pos-producto b {
+            font-size: 17px;
+          }
+
+          .pos-categoria {
+            min-height: 48px;
+            padding: 0 17px !important;
+          }
+        }
+      `}</style>
       <header>
         <div>
           <h1>ENTRETERICO</h1>
@@ -2243,19 +2420,12 @@ function App() {
               Productos
             </h3>
 
-            <div
-              style={{
-                display: "flex",
-                gap: "8px",
-                flexWrap: "wrap",
-                marginBottom: "16px",
-              }}
-            >
+            <div className="pos-categorias">
               <button
                 className={
                   categoriaActiva === "Todos"
-                    ? "btn-agregar"
-                    : "btn-secundario"
+                    ? "btn-agregar pos-categoria"
+                    : "btn-secundario pos-categoria"
                 }
                 onClick={() => setCategoriaActiva("Todos")}
               >
@@ -2267,8 +2437,8 @@ function App() {
                   key={categoria.id}
                   className={
                     categoriaActiva === categoria.nombre
-                      ? "btn-agregar"
-                      : "btn-secundario"
+                      ? "btn-agregar pos-categoria"
+                      : "btn-secundario pos-categoria"
                   }
                   onClick={() => setCategoriaActiva(categoria.nombre)}
                 >
@@ -2277,11 +2447,11 @@ function App() {
               ))}
             </div>
 
-            <div className="productos-grid">
+            <div className="productos-grid pos-productos">
               {productosFiltrados.map((producto) => (
                 <button
                   key={producto.id}
-                  className="producto"
+                  className="producto pos-producto"
                   onClick={() =>
                     abrirProducto(producto)
                   }
@@ -2369,7 +2539,7 @@ function App() {
             </div>
           </section>
 
-          <aside className="carrito">
+          <aside className="carrito pos-carrito">
             <h2>Pedido</h2>
 
             {mesaActual.pedido.length === 0 ? (
@@ -2501,7 +2671,8 @@ function App() {
               </div>
             )}
 
-            <div className="total">
+            <div className="pos-resumen">
+              <div className="total">
               <span>Total</span>
 
               <strong>
@@ -2535,6 +2706,7 @@ function App() {
             >
               💰 CERRAR MESA
             </button>
+            </div>
           </aside>
         </main>
       )}
